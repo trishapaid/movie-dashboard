@@ -75,7 +75,7 @@ def search_movies(query):
 
 
 st.title("Movie Dashboard")
-st.caption("This week's trending movies from TMDB")
+st.write("This week's trending movies from TMDB!")
 
 if not API_KEY:
     st.error("No TMDB_API_KEY found. Put it in a .env file next to app.py.")

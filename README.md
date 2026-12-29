@@ -1,0 +1,44 @@
+# Movie Dashboard
+
+An interactive web dashboard for exploring this week's trending movies, built with Python and Streamlit. It uses live data from the [TMDB API](https://developer.themoviedb.org/docs).
+
+## Features
+
+- **Trends:** charts of movie ratings, the most common genres, and popularity vs. rating
+- **Filters:** narrow the charts by genre and minimum rating
+- **Search:** look up any movie to see its poster, rating, release date, and overview
+- **Caching:** API responses are cached, so changing a filter doesn't trigger repeat requests
+
+## Built with
+
+Python, Streamlit, pandas, Plotly, and Requests
+
+## Run it locally
+
+1. Clone the repo and install the requirements:
+
+   ```bash
+   git clone https://github.com/trishapaid/movie-dashboard.git
+   cd movie-dashboard
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Create a free [TMDB account](https://www.themoviedb.org/signup) and request an API key in your account's API settings.
+
+3. Create a file named `.env` next to `app.py` and add your key:
+
+   ```
+   TMDB_API_KEY=your_key_here
+   ```
+
+4. Start the app:
+
+   ```bash
+   streamlit run app.py
+   ```
+
+## Credits
+
+Movie data and images come from [TMDB](https://www.themoviedb.org/). This product uses the TMDB API but is not endorsed or certified by TMDB.
