@@ -2,10 +2,14 @@
 
 An interactive web dashboard for exploring this week's trending movies, built with Python and Streamlit. It uses live data from the [TMDB API](https://developer.themoviedb.org/docs).
 
+**[Try the live app](https://trisha-movie-dashboard.streamlit.app/)**
+
+![Movie Dashboard showing ratings of this week's trending movies](screenshot.png)
+
 ## Features
 
-- **Trends:** charts of movie ratings, the most common genres, and popularity vs. rating
-- **Filters:** narrow the charts by genre and minimum rating
+- **Trends:** charts of the top-rated movies, the most common genres, and popularity vs. rating, based on about 100 trending movies
+- **Filters:** narrow the charts by genre, minimum rating, and minimum number of votes
 - **Search:** look up any movie to see its poster, rating, release date, and overview
 - **Caching:** API responses are cached, so changing a filter doesn't trigger repeat requests
 
