@@ -18,17 +18,31 @@ h1, h2, h3 { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif !import
 .hero-meta { color: #3F5C46; font-weight: 500; margin-bottom: 0.7rem; }
 .hero-overview { line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 /* Posters */
-.posters { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1.4rem; }
-.results { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 1.6rem 1.1rem; }
-a.poster, a.poster:hover, a.poster:visited { color: var(--text) !important; text-decoration: none !important; display: block; }
+.st-key-grid_trending, .st-key-grid_search { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1.4rem; }
+.st-key-grid_search { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 1.6rem 1.1rem; }
+/* Each card has an invisible button stretched over it, which opens the details pop-up */
+[class*="st-key-card_"] { position: relative; }
+[class*="st-key-card_"] [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
+[class*="st-key-open_"] { position: absolute !important; inset: 0; width: 100% !important; height: 100% !important; z-index: 1; }
+[class*="st-key-open_"] * { width: 100% !important; height: 100% !important; }
+[class*="st-key-open_"] button { opacity: 0; cursor: pointer; }
 .poster-frame { position: relative; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--card); transition: transform 0.18s ease, box-shadow 0.18s ease; }
-.poster:hover .poster-frame, .poster:focus-visible .poster-frame { transform: translateY(-4px); box-shadow: 0 10px 24px rgba(47,62,51,0.2); }
+[class*="st-key-card_"]:hover .poster-frame, [class*="st-key-card_"]:has(button:focus-visible) .poster-frame { transform: translateY(-4px); box-shadow: 0 10px 24px rgba(47,62,51,0.2); }
 .poster-frame img { width: 100%; height: 100%; object-fit: cover !important; display: block; }
 .no-poster { height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; padding: 1rem; color: var(--muted); }
 .rank { position: absolute; left: 0; bottom: 0; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; font-size: 1.35rem; line-height: 1; padding: 0.5rem 0.8rem; background: var(--pink-strong); color: var(--text); border-top-right-radius: 6px; }
 .poster-title { font-weight: 700; line-height: 1.3; margin-top: 0.6rem; }
 .poster-meta { color: var(--muted); font-size: 0.9rem; margin-top: 0.15rem; }
 .poster-overview { color: var(--muted); font-size: 0.88rem; line-height: 1.45; margin-top: 0.35rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+[class*="st-key-card_"]:has(button:focus-visible) .poster-frame { outline: 3px solid var(--sage); outline-offset: 2px; }
+/* Movie details pop-up */
+.detail { padding-bottom: 1rem; display: grid; grid-template-columns: 220px 1fr; gap: 1.8rem; align-items: start; }
+.detail > div:only-child { grid-column: 1 / -1; }
+.detail-poster { width: 100%; border-radius: 6px; display: block; }
+.detail-title { font-weight: 700; font-size: 1.9rem; letter-spacing: -0.025em; line-height: 1.15; margin-bottom: 0.5rem; }
+.ratings { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.9rem; }
+.rating { background: var(--pink); border-radius: 999px; padding: 0.25rem 0.8rem; font-size: 0.92rem; }
+.detail-fact { line-height: 1.5; margin-top: 0.4rem; }
 /* Stat cards */
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.1rem; margin: 0.8rem 0 1.8rem; }
 .stat { background: var(--pink); border-radius: 6px; padding: 1.3rem 1.5rem; }
@@ -37,8 +51,10 @@ a.poster, a.poster:hover, a.poster:visited { color: var(--text) !important; text
 .credit { color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 2rem; }
 @media (max-width: 760px) {
   [data-testid="stMainBlockContainer"] { width: auto; margin: 3.5rem 0.7rem 1.5rem; padding: 1.4rem 1rem; }
-  .posters { grid-template-columns: repeat(3, 1fr); gap: 0.8rem; }
-  .results { grid-template-columns: repeat(2, 1fr); }
+  .st-key-grid_trending { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem; }
+  .st-key-grid_search { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; }
+  .detail { grid-template-columns: 1fr; }
+  .detail-poster { max-width: 160px !important; }
   .stats { grid-template-columns: 1fr; gap: 0.7rem; }
   .hero { grid-template-columns: 1fr; gap: 1.4rem; padding: 1.2rem; }
   .hero-image { order: -1; }

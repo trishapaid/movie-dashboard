@@ -8,7 +8,8 @@ An interactive movie dashboard for exploring this week's trending movies, built 
 
 ## Features
 
-- **Featured movie and posters:** the week's top trending movies, each linking to its TMDB page
+- **Featured movie and posters:** the week's top trending movies; click a poster to see its runtime, director, cast, and overview without leaving the app
+- **Showtimes:** enter a ZIP code to open a showtimes search for a recent movie
 - **Trends:** charts of the top-rated movies, the most common genres, and popularity vs. rating, based on about 100 trending movies
 - **Filters:** narrow the charts by genre, minimum rating, and minimum number of votes
 - **Search:** look up any movie to see its poster, rating, release year, and overview
@@ -37,6 +38,8 @@ Python, Streamlit, pandas, Plotly, and Requests
    ```
    TMDB_API_KEY=your_key_here
    ```
+
+   Optional: to show IMDb, Rotten Tomatoes, and Metacritic ratings, get a free key from [OMDb](https://www.omdbapi.com/apikey.aspx) and add it as `OMDB_API_KEY=your_key_here`.
 
 4. Start the app:
 

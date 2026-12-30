@@ -1,7 +1,9 @@
 import os
 from collections import Counter
+from datetime import date, timedelta
 from html import escape
 from pathlib import Path
+from urllib.parse import quote_plus
 
 import pandas as pd
 import plotly.express as px
@@ -18,6 +20,7 @@ st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
 
 load_dotenv()
 API_KEY = os.getenv("TMDB_API_KEY")
+OMDB_API_KEY = os.getenv("OMDB_API_KEY")  # optional: adds IMDb, Rotten Tomatoes and Metacritic ratings
 BASE_URL = "https://api.themoviedb.org/3"
 
 IMAGE_URL = "https://image.tmdb.org/t/p"
@@ -49,7 +52,7 @@ def movie_year(movie):
 
 
 def poster_card(movie, rank=None, show_overview=False):
-    """Build the HTML for one poster that links to the movie's TMDB page."""
+    """Build the HTML for one poster (poster_grid makes it clickable)."""
     # escape() stops any special characters in the movie data from breaking the page
     title = escape(movie.get("title") or "Unknown title")
     if movie.get("poster_path"):
@@ -65,15 +68,30 @@ def poster_card(movie, rank=None, show_overview=False):
     if show_overview:
         overview = f'<div class="poster-overview">{escape(movie.get("overview") or "No overview available.")}</div>'
     return (
-        f'<a class="poster" href="https://www.themoviedb.org/movie/{int(movie["id"])}" target="_blank" rel="noopener">'
+        f'<div class="poster">'
         f'<div class="poster-frame">{image}{badge}</div>'
         f'<div class="poster-title">{title}</div>'
-        f'<div class="poster-meta">{movie_year(movie)} · {rating}</div>{overview}</a>'
+        f'<div class="poster-meta">{movie_year(movie)} · {rating}</div>{overview}</div>'
     )
 
 
 def show_html(html):
     st.markdown(html.replace("\n", " "), unsafe_allow_html=True)
+
+
+def poster_grid(movies, name, first_rank=None, show_overview=False):
+    """Show a grid of clickable posters and return the movie that was clicked, if any."""
+    clicked = None
+    with st.container(key=f"grid_{name}"):
+        for i, movie in enumerate(movies):
+            with st.container(key=f"card_{name}_{movie['id']}"):
+                rank = first_rank + i if first_rank else None
+                show_html(poster_card(movie, rank=rank, show_overview=show_overview))
+                # style.css stretches this button invisibly over the whole poster
+                label = f"View details for {movie.get('title') or 'this movie'}"
+                if st.button(label, key=f"open_{name}_{movie['id']}"):
+                    clicked = movie
+    return clicked
 
 
 class TMDBError(Exception):
@@ -93,7 +111,7 @@ def tmdb_get(path, **params):
 
 
 # The loading message is off because it shifts the page and resets the open tab
-@st.cache_data(ttl=3600, show_spinner=False)  # refresh hourly
+@st.cache_data(ttl=900, show_spinner=False)  # refresh every 15 minutes
 def get_trending_movies(pages=5):
     """Get this week's trending movies (TMDB returns 20 per page)."""
     movies = {}
@@ -111,6 +129,115 @@ def get_genres():
 @st.cache_data(ttl=3600, show_spinner=False)  # refresh hourly
 def search_movies(query):
     return tmdb_get("/search/movie", query=query)["results"]
+
+
+@st.cache_data(ttl=3600, show_spinner=False)  # refresh hourly
+def get_movie_details(movie_id):
+    """Get one movie's full details, including its cast and crew."""
+    return tmdb_get(f"/movie/{movie_id}", append_to_response="credits")
+
+
+@st.cache_data(ttl=86400, show_spinner=False)  # refresh daily to stay under OMDb's request limit
+def fetch_omdb(imdb_id):
+    """Look up a movie on OMDb, which has ratings that TMDB doesn't provide."""
+    # Errors are raised, not returned, so that a failed lookup isn't cached
+    response = requests.get(
+        "https://www.omdbapi.com/", params={"i": imdb_id, "apikey": OMDB_API_KEY}, timeout=10
+    )
+    response.raise_for_status()
+    data = response.json()
+    if data.get("Response") != "True":
+        raise ValueError("OMDb returned an error")
+    return data
+
+
+def get_outside_ratings(imdb_id):
+    """Return (site, rating) pairs from OMDb, skipping any that aren't available."""
+    if not OMDB_API_KEY or not imdb_id:
+        return []
+    try:
+        data = fetch_omdb(imdb_id)
+    except (requests.RequestException, ValueError):
+        return []
+    by_source = {item["Source"]: item["Value"] for item in data.get("Ratings") or []}
+    ratings = [
+        ("IMDb", by_source.get("Internet Movie Database")),
+        ("Rotten Tomatoes", by_source.get("Rotten Tomatoes")),
+        ("Metacritic", by_source.get("Metacritic")),
+    ]
+    return [(site, value) for site, value in ratings if value and value != "N/A"]
+
+
+def may_be_in_theaters(movie):
+    """Guess from the release date: out in the last 6 months, or due within 30 days."""
+    try:
+        released = date.fromisoformat(movie.get("release_date") or "")
+    except ValueError:
+        return False
+    return date.today() - timedelta(days=180) <= released <= date.today() + timedelta(days=30)
+
+
+def showtimes_finder(title):
+    """Ask for a ZIP code and link to a showtimes search for this movie."""
+    zip_col, button_col = st.columns(2, vertical_alignment="bottom")
+    zip_code = zip_col.text_input(
+        "ZIP code", value=st.session_state.get("zip_code", ""), max_chars=5, placeholder="e.g. 53703"
+    ).strip()
+    is_valid = len(zip_code) == 5 and zip_code.isascii() and zip_code.isdigit()
+    if is_valid:
+        st.session_state["zip_code"] = zip_code  # remember it for the next movie
+    elif zip_code:
+        st.caption("Enter a 5-digit ZIP code.")
+    search = quote_plus(f"{title} showtimes near {zip_code}")
+    button_col.link_button(
+        "Find showtimes", f"https://www.google.com/search?q={search}",
+        disabled=not is_valid, use_container_width=True,
+    )
+
+
+@st.dialog("Movie details", width="large")
+def show_movie_details(movie):
+    """Open a pop-up with more about one movie."""
+    try:
+        details = get_movie_details(movie["id"])
+    except TMDBError:
+        details = movie  # still show the basics we already have
+        st.warning("Some details couldn't be loaded right now.")
+
+    ratings = get_outside_ratings(details.get("imdb_id"))
+    if details.get("vote_count"):
+        ratings.append(("TMDB", f"{details.get('vote_average', 0):.1f}/10"))
+    ratings_html = "".join(
+        f'<span class="rating"><b>{site}</b> {escape(value)}</span>' for site, value in ratings
+    ) or '<span class="rating">Not rated yet</span>'
+    meta = [movie_year(details)]
+    if details.get("runtime"):
+        hours, minutes = divmod(details["runtime"], 60)
+        meta.append(f"{hours}h {minutes}m" if hours else f"{minutes}m")
+
+    credits = details.get("credits", {})
+    facts = [
+        ("Genres", [g["name"] for g in details.get("genres", [])]),
+        ("Director", [c["name"] for c in credits.get("crew", []) if c.get("job") == "Director"]),
+        ("Cast", [c["name"] for c in credits.get("cast", [])[:6]]),
+    ]
+    facts_html = "".join(
+        f'<div class="detail-fact"><b>{label}:</b> {escape(", ".join(names))}</div>'
+        for label, names in facts if names
+    )
+    poster = ""
+    if details.get("poster_path"):
+        poster = f'<img class="detail-poster" src="{IMAGE_URL}/w342{escape(details["poster_path"])}" alt="">'
+    show_html(
+        f'<div class="detail">{poster}<div>'
+        f'<div class="detail-title">{escape(details.get("title") or "Unknown title")}</div>'
+        f'<div class="hero-meta">{" · ".join(meta)}</div>'
+        f'<div class="ratings">{ratings_html}</div>'
+        f'<p>{escape(details.get("overview") or "No overview available.")}</p>'
+        f"{facts_html}</div></div>"
+    )
+    if may_be_in_theaters(details):
+        showtimes_finder(details.get("title") or "")
 
 
 show_html(
@@ -146,8 +273,7 @@ show_html(
     f"</div>{backdrop}</div>"
 )
 show_html('<div class="section">Also trending</div>')
-cards = [poster_card(movie, rank=rank) for rank, movie in enumerate(movies[1:7], start=2)]
-show_html(f'<div class="posters">{"".join(cards)}</div>')
+clicked_movie = poster_grid(movies[1:7], "trending", first_rank=2)
 show_html('<div class="section">Dig deeper</div>')
 
 # --- Build the main table ---
@@ -291,10 +417,12 @@ with tab_search:
             st.error("Search isn't available right now. Please try again in a few minutes.")
             results = []
         if results:
-            cards = [poster_card(movie, show_overview=True) for movie in results[:num_results]]
-            show_html(f'<div class="posters results">{"".join(cards)}</div>')
+            clicked_movie = poster_grid(results[:num_results], "search", show_overview=True) or clicked_movie
 
 show_html(
     '<div class="credit">Movie data and images from TMDB. '
     "This product uses the TMDB API but is not endorsed or certified by TMDB.</div>"
 )
+
+if clicked_movie:
+    show_movie_details(clicked_movie)
