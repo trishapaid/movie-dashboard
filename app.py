@@ -1,14 +1,14 @@
 import os
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date
 from html import escape
 from pathlib import Path
-from urllib.parse import quote_plus
 
 import pandas as pd
 import plotly.express as px
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 from dotenv import load_dotenv
 
 # Must be the first Streamlit command
@@ -79,19 +79,59 @@ def show_html(html):
     st.markdown(html.replace("\n", " "), unsafe_allow_html=True)
 
 
-def poster_grid(movies, name, first_rank=None, show_overview=False):
-    """Show a grid of clickable posters and return the movie that was clicked, if any."""
-    clicked = None
+def open_movie(movie_id, tab):
+    """Go to a movie's page by putting its ID in the URL, e.g. ?movie=27205."""
+    st.session_state["return_tab"] = tab  # reopen this tab when coming back
+    st.query_params["movie"] = str(movie_id)
+
+
+def close_movie():
+    st.query_params.clear()
+
+
+def browser_script(movie_id=""):
+    """Make the browser's Back button work, and open movie pages at the top.
+
+    Streamlit updates the URL when Back is clicked but doesn't rerun the app, so this does it.
+    """
+    components.html(
+        """<script>
+        const shown = "MOVIE_ID";
+        const app = window.parent;
+        const main = app.document.querySelector('[data-testid="stMain"]');
+        if (shown && main) main.scrollTop = 0;
+        function onHistoryChange() {
+            const wanted = new URLSearchParams(app.location.search).get("movie") || "";
+            if (wanted === shown) return;
+            const back = app.document.querySelector(".st-key-back button");
+            if (!wanted && back) back.click();  // keeps filters and search in place
+            else app.location.reload();
+        }
+        app.addEventListener("popstate", onHistoryChange);
+        window.addEventListener("pagehide", () => app.removeEventListener("popstate", onHistoryChange));
+        </script>""".replace("MOVIE_ID", movie_id),
+        height=0,
+    )
+
+
+def click_area(movie, name, tab):
+    """Add a button that style.css stretches invisibly over the card it's in."""
+    st.button(
+        f"View details for {movie.get('title') or 'this movie'}",
+        key=f"open_{name}_{movie['id']}",
+        on_click=open_movie,
+        args=(movie["id"], tab),
+    )
+
+
+def poster_grid(movies, name, tab, first_rank=None, show_overview=False):
+    """Show a grid of posters that each open the movie's page."""
     with st.container(key=f"grid_{name}"):
         for i, movie in enumerate(movies):
             with st.container(key=f"card_{name}_{movie['id']}"):
                 rank = first_rank + i if first_rank else None
                 show_html(poster_card(movie, rank=rank, show_overview=show_overview))
-                # style.css stretches this button invisibly over the whole poster
-                label = f"View details for {movie.get('title') or 'this movie'}"
-                if st.button(label, key=f"open_{name}_{movie['id']}"):
-                    clicked = movie
-    return clicked
+                click_area(movie, name, tab)
 
 
 class TMDBError(Exception):
@@ -133,8 +173,8 @@ def search_movies(query):
 
 @st.cache_data(ttl=3600, show_spinner=False)  # refresh hourly
 def get_movie_details(movie_id):
-    """Get one movie's full details, including its cast and crew."""
-    return tmdb_get(f"/movie/{movie_id}", append_to_response="credits")
+    """Get one movie's full details, including its cast, release dates and where to watch it."""
+    return tmdb_get(f"/movie/{movie_id}", append_to_response="credits,release_dates,watch/providers")
 
 
 @st.cache_data(ttl=86400, show_spinner=False)  # refresh daily to stay under OMDb's request limit
@@ -168,41 +208,54 @@ def get_outside_ratings(imdb_id):
     return [(site, value) for site, value in ratings if value and value != "N/A"]
 
 
-def may_be_in_theaters(movie):
-    """Guess from the release date: out in the last 6 months, or due within 30 days."""
+def us_theater_date(details):
+    """Return the date a movie first opened widely in US theaters, or None."""
+    dates = [
+        release["release_date"][:10]
+        for country in details.get("release_dates", {}).get("results", [])
+        if country["iso_3166_1"] == "US"
+        for release in country["release_dates"]
+        if release["type"] in (2, 3)  # 2 = limited theatrical, 3 = theatrical
+    ]
+    return date.fromisoformat(min(dates)) if dates else None
+
+
+def where_to_watch(details):
+    """Show the US theater date and the services that stream, rent or sell the movie."""
+    rows = []
+    opened = us_theater_date(details)
+    if opened:
+        label = "Opened in US theaters" if opened <= date.today() else "Opens in US theaters"
+        rows.append((label, [f"{opened:%B} {opened.day}, {opened.year}"]))
+    services = details.get("watch/providers", {}).get("results", {}).get("US", {})
+    for kind, label in [("flatrate", "Stream"), ("free", "Free"), ("ads", "Free with ads"),
+                        ("rent", "Rent"), ("buy", "Buy")]:
+        names = [service["provider_name"] for service in services.get(kind, [])]
+        if names:
+            rows.append((label, names))
+    has_services = len(rows) > (1 if opened else 0)
+
+    html = '<div class="section">Where to watch</div>'
+    for label, names in rows:
+        tags = "".join(f'<span class="rating">{escape(name)}</span>' for name in names)
+        html += f'<div class="watch-row"><div class="watch-label">{label}</div><div class="ratings">{tags}</div></div>'
+    if has_services:
+        html += '<div class="watch-note">US streaming, rental and purchase options from JustWatch.</div>'
+    else:
+        html += '<div class="watch-note">Not available to stream, rent or buy in the US yet.</div>'
+    show_html(html)
+
+
+def show_movie_page(movie_id):
+    """Show one movie's own page."""
+    st.button("← Back to all movies", key="back", on_click=close_movie)
     try:
-        released = date.fromisoformat(movie.get("release_date") or "")
-    except ValueError:
-        return False
-    return date.today() - timedelta(days=180) <= released <= date.today() + timedelta(days=30)
-
-
-def showtimes_finder(title):
-    """Ask for a ZIP code and link to a showtimes search for this movie."""
-    zip_col, button_col = st.columns(2, vertical_alignment="bottom")
-    zip_code = zip_col.text_input(
-        "ZIP code", value=st.session_state.get("zip_code", ""), max_chars=5, placeholder="e.g. 53703"
-    ).strip()
-    is_valid = len(zip_code) == 5 and zip_code.isascii() and zip_code.isdigit()
-    if is_valid:
-        st.session_state["zip_code"] = zip_code  # remember it for the next movie
-    elif zip_code:
-        st.caption("Enter a 5-digit ZIP code.")
-    search = quote_plus(f"{title} showtimes near {zip_code}")
-    button_col.link_button(
-        "Find showtimes", f"https://www.google.com/search?q={search}",
-        disabled=not is_valid, use_container_width=True,
-    )
-
-
-@st.dialog("Movie details", width="large")
-def show_movie_details(movie):
-    """Open a pop-up with more about one movie."""
-    try:
-        details = get_movie_details(movie["id"])
+        if not (movie_id.isascii() and movie_id.isdigit()):
+            raise TMDBError("Not a movie ID")
+        details = get_movie_details(movie_id)
     except TMDBError:
-        details = movie  # still show the basics we already have
-        st.warning("Some details couldn't be loaded right now.")
+        st.error("This movie couldn't be loaded. Go back and try again in a few minutes.")
+        return
 
     ratings = get_outside_ratings(details.get("imdb_id"))
     if details.get("vote_count"):
@@ -227,18 +280,31 @@ def show_movie_details(movie):
     )
     poster = ""
     if details.get("poster_path"):
-        poster = f'<img class="detail-poster" src="{IMAGE_URL}/w342{escape(details["poster_path"])}" alt="">'
+        poster = f'<img class="detail-poster" src="{IMAGE_URL}/w500{escape(details["poster_path"])}" alt="">'
     show_html(
         f'<div class="detail">{poster}<div>'
-        f'<div class="detail-title">{escape(details.get("title") or "Unknown title")}</div>'
+        f'<div class="hero-title">{escape(details.get("title") or "Unknown title")}</div>'
         f'<div class="hero-meta">{" · ".join(meta)}</div>'
         f'<div class="ratings">{ratings_html}</div>'
         f'<p>{escape(details.get("overview") or "No overview available.")}</p>'
         f"{facts_html}</div></div>"
     )
-    if may_be_in_theaters(details):
-        showtimes_finder(details.get("title") or "")
+    where_to_watch(details)
+    browser_script(str(details["id"]))
 
+
+def show_credit():
+    show_html(
+        '<div class="credit">Movie data and images from TMDB. '
+        "This product uses the TMDB API but is not endorsed or certified by TMDB.</div>"
+    )
+
+
+# Streamlit forgets filters that aren't on screen, so set each one again on every run.
+# That keeps them in place while a movie's page is open.
+FILTER_DEFAULTS = {"genres": [], "min_rating": 0.0, "min_votes": 50, "query": "", "num_results": 10}
+for name, default in FILTER_DEFAULTS.items():
+    st.session_state[name] = st.session_state.get(name, default)
 
 show_html(
     '<div class="brand">Now Trending'
@@ -247,6 +313,11 @@ show_html(
 
 if not API_KEY:
     st.error("No TMDB_API_KEY found. Put it in a .env file next to app.py.")
+    st.stop()
+
+if "movie" in st.query_params:
+    show_movie_page(st.query_params["movie"])
+    show_credit()
     st.stop()
 
 try:
@@ -264,16 +335,18 @@ if top_movie.get("backdrop_path"):
     backdrop = f'<img class="hero-image" src="{IMAGE_URL}/w1280{escape(top_movie["backdrop_path"])}" alt="">'
 top_genres = ", ".join(genre_map.get(i, "Unknown") for i in top_movie["genre_ids"][:3])
 top_rating = f"★ {top_movie['vote_average']:.1f}" if top_movie.get("vote_count") else "Not rated yet"
-show_html(
-    '<div class="hero"><div>'
-    '<span class="hero-tag">#1 trending this week</span>'
-    f'<div class="hero-title">{escape(top_movie["title"])}</div>'
-    f'<div class="hero-meta">{top_rating} · {movie_year(top_movie)} · {escape(top_genres)}</div>'
-    f'<div class="hero-overview">{escape(top_movie.get("overview") or "")}</div>'
-    f"</div>{backdrop}</div>"
-)
+with st.container(key="card_hero"):
+    show_html(
+        '<div class="hero"><div>'
+        '<span class="hero-tag">#1 trending this week</span>'
+        f'<div class="hero-title">{escape(top_movie["title"])}</div>'
+        f'<div class="hero-meta">{top_rating} · {movie_year(top_movie)} · {escape(top_genres)}</div>'
+        f'<div class="hero-overview">{escape(top_movie.get("overview") or "")}</div>'
+        f"</div>{backdrop}</div>"
+    )
+    click_area(top_movie, "hero", "Trends")
 show_html('<div class="section">Also trending</div>')
-clicked_movie = poster_grid(movies[1:7], "trending", first_rank=2)
+poster_grid(movies[1:7], "trending", "Trends", first_rank=2)
 show_html('<div class="section">Dig deeper</div>')
 
 # --- Build the main table ---
@@ -287,19 +360,21 @@ df.loc[same_title, "title"] += " (" + df["release_date"].fillna("").str[:4] + ")
 # Turn each movie's list of genre IDs into a list of genre names
 df["genres"] = df["genre_ids"].apply(lambda ids: [genre_map.get(i, "Unknown") for i in ids])
 
-tab_trends, tab_search = st.tabs(["Trends", "Search"])
+tab_trends, tab_search = st.tabs(["Trends", "Search"], default=st.session_state.get("return_tab", "Trends"))
 
 # ===================== Trends tab =====================
 with tab_trends:
     # --- Filters ---
     f1, f2, f3 = st.columns(3, gap="large")
     all_genres = sorted({g for genre_list in df["genres"] for g in genre_list})
-    selected_genres = f1.multiselect("Genres", all_genres, placeholder="All genres")
-    min_rating = f2.slider("Minimum rating", min_value=0.0, max_value=10.0, value=0.0, step=0.5, format="%.1f")
+    # A saved genre may no longer be trending, and Streamlit only accepts current options
+    st.session_state["genres"] = [g for g in st.session_state["genres"] if g in all_genres]
+    selected_genres = f1.multiselect("Genres", all_genres, placeholder="All genres", key="genres")
+    min_rating = f2.slider("Minimum rating", min_value=0.0, max_value=10.0, step=0.5, format="%.1f", key="min_rating")
     min_votes = f3.select_slider(
         "Minimum number of votes",
         options=[0, 10, 50, 100, 500, 1000, 5000],
-        value=50,
+        key="min_votes",
         help="Ratings based on only a few votes are less reliable.",
     )
 
@@ -405,8 +480,8 @@ with tab_trends:
 
 # ===================== Search tab =====================
 with tab_search:
-    query = st.text_input("Search for a movie", placeholder="e.g. Inception")
-    num_results = st.slider("Number of results", min_value=1, max_value=20, value=10)
+    query = st.text_input("Search for a movie", placeholder="e.g. Inception", key="query")
+    num_results = st.slider("Number of results", min_value=1, max_value=20, key="num_results")
 
     if query:
         try:
@@ -417,12 +492,7 @@ with tab_search:
             st.error("Search isn't available right now. Please try again in a few minutes.")
             results = []
         if results:
-            clicked_movie = poster_grid(results[:num_results], "search", show_overview=True) or clicked_movie
+            poster_grid(results[:num_results], "search", "Search", show_overview=True)
 
-show_html(
-    '<div class="credit">Movie data and images from TMDB. '
-    "This product uses the TMDB API but is not endorsed or certified by TMDB.</div>"
-)
-
-if clicked_movie:
-    show_movie_details(clicked_movie)
+show_credit()
+browser_script()
